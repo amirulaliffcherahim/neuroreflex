@@ -51,7 +51,7 @@ TEST(NrIntro, ShowsNameAndOffersStartAndBack)
     EXPECT_EQ(f.r1, Hint::AMBER);
     EXPECT_EQ(f.r2, Hint::WHITE);
     EXPECT_EQ(f.l1, Hint::NONE);                   // hints only for buttons that act
-    EXPECT_EQ(f.l2, Hint::NONE);
+    EXPECT_EQ(f.l2, Hint::WHITE);                  // settings is always reachable
 }
 
 TEST(NrIntro, BackExitsTheApp)

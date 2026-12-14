@@ -78,6 +78,8 @@ MainScreen::MainScreen(Model& model)
         mBars[i] = Draw::box(mRoot, kStripX + static_cast<int32_t>(i) * kBarPitch,
                              kStripBase - Nr::kBarMinH, kBarW, Nr::kBarMinH, 0x00C000, 2);
     }
+    mSelMark = Draw::box(mRoot, 0, 0, kBarW, 2, 0x00C0C0, 0);
+    Draw::setHidden(mSelMark, true);
 
     mPill = Draw::box(mRoot, 70, 168, 100, 34, 0x00C0C0, LV_RADIUS_CIRCLE);
     for (int i = 0; i < 3; ++i) {
@@ -130,6 +132,25 @@ void MainScreen::deliver(Nr::Cue cue)
     }
 }
 
+void MainScreen::flushBacklight()
+{
+    uint32_t ms = 0;
+    if (mPresenter.takeBacklight(ms)) {
+        mModel.backlight(ms);
+    }
+}
+
+void MainScreen::flushSettings()
+{
+    uint8_t pct = 0;
+    if (mPresenter.takeSettings(pct)) {
+        mModel.saveSettings(pct);
+    }
+    if (mPresenter.takeReset()) {
+        mModel.resetBaseline();
+    }
+}
+
 void MainScreen::onKey(uint8_t code)
 {
     // A reaction is judged on the press itself, not on the click after release.
@@ -143,6 +164,8 @@ void MainScreen::onKey(uint8_t code)
     }
     const Nr::Reply r = mPresenter.press(b, mModel.nowMs());
     deliver(r.cue);
+    flushBacklight();
+    flushSettings();
     if (r.exit) {
         mModel.exitApp();
         return;
@@ -159,6 +182,8 @@ void MainScreen::onHistory(const Rd::History& h)
 void MainScreen::onTick()
 {
     deliver(mPresenter.tick(mModel.nowMs()));
+    flushBacklight();
+    flushSettings();
     Rd::Entry e;
     if (mPresenter.takeResult(e)) {
         mModel.saveResult(e);
@@ -206,6 +231,7 @@ void MainScreen::render()
         case L::RESULT:   titleY = 52; bigY = 76; sub2Y = 150; subY = 184; break;
         case L::TREND:    labelY = 36; subY = 162; sub2Y = 184; break;
         case L::DETAILS:  labelY = 30; bigY = 46; subY = 160; sub2Y = 182; break;
+        case L::SETTINGS: labelY = 32; titleY = 52; bigY = 72; subY = 150; sub2Y = 174; sub3Y = 198; break;
     }
     // The first-run intro shows the target instead of a number.
     if (f.layout == L::INTRO && f.reticle) {
@@ -311,6 +337,16 @@ void MainScreen::render()
             lv_obj_set_size(mBars[i], width, h);
             setColor(mBars[i], f.barColor[i]);
         }
+    }
+
+    // History selection: a short marker under the chosen bar.
+    const bool selMark = f.layout == Nr::Layout::TREND && f.sel >= 0 &&
+                         static_cast<uint32_t>(f.sel) < f.barCount;
+    Draw::setHidden(mSelMark, !selMark);
+    if (selMark) {
+        setColor(mSelMark, f.accent);
+        lv_obj_set_pos(mSelMark, x0 + static_cast<int32_t>(f.sel) * pitch, base + 3);
+        lv_obj_set_size(mSelMark, width, 2);
     }
 
     mButtons->set(hint(f.l1), hint(f.l2), hint(f.r1), hint(f.r2));

@@ -42,6 +42,7 @@
 
 #include "SDK/Kernel/Kernel.hpp"
 #include "SDK/Messages/CommandMessages.hpp"
+#include "SDK/Interfaces/IBacklight.hpp"
 #include "SDK/Simulator/App/DualAppComm.hpp"
 
 struct SDL_Window;
@@ -54,6 +55,21 @@ struct SDL_Texture;
 
 namespace Nr::Sim
 {
+
+/// Forwards to the SDK's mock and logs every request in a fixed one-line
+/// form, so Tests/Sim/drive.ps1 can prove the app's backlight timeline.
+class RecordingBacklight : public SDK::Interface::IBacklight
+{
+public:
+    explicit RecordingBacklight(SDK::Interface::IBacklight& inner) : mInner(inner) {}
+
+    bool on(uint32_t timeout = 0) override;
+    bool off() override;
+    bool isOn() override;
+
+private:
+    SDK::Interface::IBacklight& mInner;
+};
 
 class WatchHost
 {

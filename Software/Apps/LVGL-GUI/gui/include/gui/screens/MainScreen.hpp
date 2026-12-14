@@ -30,6 +30,8 @@ private:
     void onTick();
     void render();
     void deliver(Nr::Cue cue);
+    void flushBacklight();
+    void flushSettings();
     static void place(lv_obj_t* label, int32_t y);
 
     static void keyEventCb(lv_event_t* e);
@@ -58,6 +60,7 @@ private:
     lv_obj_t* mGaugeMark = nullptr;
     lv_obj_t* mLapseLine = nullptr;
     lv_obj_t* mBars[Nr::kBars] = {};
+    lv_obj_t* mSelMark = nullptr;      ///< under the selected history bar
     lv_obj_t* mScoreTrack = nullptr;   ///< readiness arc, grey
     lv_obj_t* mScoreArc   = nullptr;   ///< readiness arc, coloured part
     lv_obj_t* mScoreTicks[3] = {};     ///< drained | normal | primed boundaries

@@ -15,10 +15,14 @@ namespace CustomMessage {
 constexpr SDK::MessageType::Type HAPTIC = 0x00000001;
 // GUI --> Service: send me the saved history.
 constexpr SDK::MessageType::Type GET_HISTORY = 0x00000002;
-// GUI --> Service: one finished test; append it and save.
+// GUI --> Service: append one finished test and save.
 constexpr SDK::MessageType::Type ADD_RESULT = 0x00000003;
-// Service --> GUI: the saved history (reply to GET_HISTORY and ADD_RESULT).
+// Service --> GUI: the saved history (reply to GET_HISTORY, ADD_RESULT and settings).
 constexpr SDK::MessageType::Type HISTORY = 0x00000004;
+// GUI --> Service: persist the DRAINED threshold (4..15 %).
+constexpr SDK::MessageType::Type SET_SETTINGS = 0x00000005;
+// GUI --> Service: start a fresh baseline without deleting old trend bars.
+constexpr SDK::MessageType::Type RESET_BASELINE = 0x00000006;
 
 enum class HapticKind : uint32_t { STIMULUS = 0, LAPSE = 1, FALSE_START = 2, DONE = 3 };
 
@@ -40,6 +44,17 @@ struct AddResult : public SDK::MessageBase {
     explicit AddResult(const Rd::Entry& e) : AddResult() { entry = e; }
 };
 
+struct SetSettings : public SDK::MessageBase {
+    uint8_t drainedSlowerPct;
+
+    SetSettings() : SDK::MessageBase(SET_SETTINGS), drainedSlowerPct(Rd::kDefaultDrainedPct) {}
+    explicit SetSettings(uint8_t pct) : SetSettings() { drainedSlowerPct = pct; }
+};
+
+struct ResetBaseline : public SDK::MessageBase {
+    ResetBaseline() : SDK::MessageBase(RESET_BASELINE) {}
+};
+
 struct History : public SDK::MessageBase {
     Rd::History history;
 
@@ -49,6 +64,8 @@ struct History : public SDK::MessageBase {
 
 // The kernel's message pools stop at 256 bytes.
 static_assert(sizeof(History) <= 256, "History message must fit the kernel's 256-byte pool");
+static_assert(sizeof(SetSettings) <= 256, "SetSettings must fit the kernel's 256-byte pool");
+static_assert(sizeof(ResetBaseline) <= 256, "ResetBaseline must fit the kernel's 256-byte pool");
 
 } // namespace CustomMessage
 

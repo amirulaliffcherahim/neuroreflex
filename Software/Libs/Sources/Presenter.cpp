@@ -13,6 +13,9 @@ namespace C = SDK::GUI::Color;
 namespace
 {
 constexpr uint32_t kEarlyNoticeMs = 1000;
+constexpr uint32_t kBacklightSessionMs = 15000;   ///< > 10 s wait + 2 s timeout
+constexpr uint32_t kBacklightRestoreMs = 5000;    ///< the watch's normal pulse
+constexpr uint32_t kResetArmMs = 3000;
 
 // One accent for chrome, two for outcome, neutrals for everything else. Every
 // text colour clears 4.5:1 on black; bar and gauge colours clear 3:1.
@@ -37,10 +40,14 @@ uint32_t stateColor(Rd::State s)
     }
 }
 
-void put(char* dst, size_t n, const char* s) { std::snprintf(dst, n, "%s", s); }
+uint8_t clampedPct(uint8_t pct)
+{
+    if (pct < Rd::kDrainedMinPct) return Rd::kDrainedMinPct;
+    if (pct > Rd::kDrainedMaxPct) return Rd::kDrainedMaxPct;
+    return pct;
+}
 
-template <typename T>
-bool sameBytes(const T& a, const T& b) { return std::memcmp(&a, &b, sizeof(T)) == 0; }
+void put(char* dst, size_t n, const char* s) { std::snprintf(dst, n, "%s", s); }
 } // namespace
 
 bool Frame::operator==(const Frame& o) const
@@ -52,7 +59,8 @@ bool Frame::operator==(const Frame& o) const
         sub3Color != o.sub3Color || reticle != o.reticle || reticleColor != o.reticleColor ||
         progress != o.progress || gaugeMs != o.gaugeMs || gaugeColor != o.gaugeColor ||
         barCount != o.barCount || barLapseMask != o.barLapseMask || guideH != o.guideH ||
-        score != o.score || scoreColor != o.scoreColor || labelColor != o.labelColor || page != o.page ||
+        score != o.score || scoreColor != o.scoreColor || labelColor != o.labelColor ||
+        page != o.page || sel != o.sel ||
         l1 != o.l1 || l2 != o.l2 || r1 != o.r1 || r2 != o.r2) {
         return false;
     }
@@ -66,6 +74,40 @@ bool Frame::operator==(const Frame& o) const
 
 Presenter::Presenter() : mEngine(kSessionMs, 1) {}
 
+void Presenter::requestBacklight(uint32_t timeoutMs)
+{
+    mBacklightPendingMs = timeoutMs;
+}
+
+bool Presenter::takeBacklight(uint32_t& timeoutMs)
+{
+    if (mBacklightPendingMs == 0) {
+        return false;
+    }
+    timeoutMs = mBacklightPendingMs;
+    mBacklightPendingMs = 0;
+    return true;
+}
+
+bool Presenter::takeSettings(uint8_t& drainedSlowerPct)
+{
+    if (!mSettingsPending) {
+        return false;
+    }
+    mSettingsPending = false;
+    drainedSlowerPct = mPendingPct;
+    return true;
+}
+
+bool Presenter::takeReset()
+{
+    if (!mResetPending) {
+        return false;
+    }
+    mResetPending = false;
+    return true;
+}
+
 void Presenter::begin(uint32_t nowMs)
 {
     ++mRuns;
@@ -74,6 +116,7 @@ void Presenter::begin(uint32_t nowMs)
     mPrev         = Pvt::Phase::WAITING;
     mEarlyUntilMs = 0;
     mMode         = Mode::RUN;
+    requestBacklight(kBacklightSessionMs);
 }
 
 /// Compare the engine's phase with the last one seen and name the cue for
@@ -95,19 +138,32 @@ Cue Presenter::syncPhase(bool pressed, uint32_t nowMs)
             mPage = Page::VERDICT;
             const Pvt::Summary s = mEngine.summary();
             mReading = Rd::assess(mHistory, s.medianMs, s.lapses, s.trials, Pvt::Engine::kMinTrials);
+            requestBacklight(kBacklightRestoreMs);
             if (mReading.state != Rd::State::NONE) {
                 mPending.medianMs = static_cast<uint16_t>(s.medianMs > 0xFFFF ? 0xFFFF : s.medianMs);
-                mPending.lapsePct = static_cast<uint8_t>(mReading.lapsePct);
-                mPending.state    = static_cast<uint8_t>(mReading.state);
-                mPendingSave      = true;
+                mPending.deltaPct = mReading.baselineMs == 0
+                                        ? Rd::kDeltaUnknown
+                                        : static_cast<int8_t>(mReading.deltaPct > 127
+                                                                  ? 127
+                                                                  : (mReading.deltaPct < -127 ? -127 : mReading.deltaPct));
+                mPending.lapsePct    = static_cast<uint8_t>(mReading.lapsePct);
+                mPending.trials      = static_cast<uint8_t>(s.trials > 96 ? 96 : s.trials);
+                mPending.lapses      = static_cast<uint8_t>(s.lapses > 96 ? 96 : s.lapses);
+                mPending.falseStarts = static_cast<uint8_t>(s.falseStarts > 96 ? 96 : s.falseStarts);
+                mPending.state       = static_cast<uint8_t>(mReading.state);
+                mPendingSave         = true;
                 // Show it in the trend at once; the service's copy replaces this.
                 mHistory.push(mPending);
+                mSel = mHistory.count - 1;
             }
+        } else if (now == Phase::WAITING) {
+            requestBacklight(kBacklightSessionMs);      // re-arm after each trial
         }
         mPrev = now;
     } else if (pressed && now == Phase::WAITING && mEngine.outcome() == Pvt::Outcome::FALSE_START) {
         cue = Cue::FALSE_START;                // same phase: a jumped gun
         mEarlyUntilMs = nowMs + kEarlyNoticeMs;
+        requestBacklight(kBacklightSessionMs);  // the wait restarted: re-arm
     }
     return cue;
 }
@@ -117,25 +173,81 @@ Reply Presenter::press(Button b, uint32_t nowMs)
     Reply r;
     switch (mMode) {
         case Mode::INTRO:
-            if (b == Button::R1)      { begin(nowMs); }
-            else if (b == Button::R2) { r.exit = true; }
-            else if (b == Button::L2 && mHistory.count > 0) { mMode = Mode::HISTORY; }
+            if (b == Button::R1) {
+                begin(nowMs);
+            } else if (b == Button::R2) {
+                r.exit = true;
+            } else if (b == Button::L1 && mHistory.count > 0) {
+                mMode = Mode::HISTORY;
+                mPage = Page::TREND;
+                mSel  = mHistory.count - 1;
+            } else if (b == Button::L2) {
+                mMode = Mode::SETTINGS;
+                mSettingsArmUntilMs = 0;
+                mResetDoneUntilMs   = 0;
+            }
             break;
 
         case Mode::HISTORY:
-            if (b == Button::R1)      { begin(nowMs); }
-            else                      { mMode = Mode::INTRO; }
+            if (mPage == Page::TREND) {
+                if (b == Button::L1) {
+                    if (mSel > 0) --mSel;
+                } else if (b == Button::L2) {
+                    if (mSel + 1 < mHistory.count) ++mSel;
+                } else if (b == Button::R1) {
+                    mPage = Page::DETAILS;
+                } else if (b == Button::R2) {
+                    mMode = Mode::INTRO;
+                }
+            } else {
+                if (b == Button::L1) {
+                    if (mSel > 0) --mSel;
+                } else if (b == Button::L2) {
+                    if (mSel + 1 < mHistory.count) ++mSel;
+                } else if (b == Button::R2) {
+                    mPage = Page::TREND;
+                }
+            }
+            break;
+
+        case Mode::SETTINGS:
+            if (b == Button::L1 || b == Button::R1) {
+                uint8_t pct = clampedPct(mHistory.drainedSlowerPct);
+                if (b == Button::L1 && pct > Rd::kDrainedMinPct) {
+                    --pct;
+                } else if (b == Button::R1 && pct < Rd::kDrainedMaxPct) {
+                    ++pct;
+                } else {
+                    break;
+                }
+                mHistory.drainedSlowerPct = pct;   // optimistic until the service replies
+                mPendingPct               = pct;
+                mSettingsPending          = true;
+                mSettingsArmUntilMs       = 0;     // changing the value cancels a reset
+            } else if (b == Button::L2) {
+                if (mSettingsArmUntilMs != 0 && nowMs < mSettingsArmUntilMs) {
+                    mHistory.baselineStartIdx = mHistory.count;
+                    mResetPending             = true;
+                    mSettingsArmUntilMs       = 0;
+                    mResetDoneUntilMs         = nowMs + 2000;
+                } else {
+                    mSettingsArmUntilMs = nowMs + kResetArmMs;
+                }
+            } else if (b == Button::R2) {
+                mSettingsArmUntilMs = 0;
+                mMode               = Mode::INTRO;
+            }
             break;
 
         case Mode::RESULT:
             if (b == Button::R1) {
                 begin(nowMs);
             } else if (b == Button::R2) {
-                r.exit = true;
-            } else if (b == Button::L2) {           // next page
+                mMode = Mode::INTRO;           // back, not exit: intro's R2 exits
+            } else if (b == Button::L2) {      // next page
                 mPage = mPage == Page::VERDICT ? Page::TREND
                       : mPage == Page::TREND   ? Page::DETAILS : Page::VERDICT;
-            } else if (b == Button::L1) {           // previous page
+            } else if (b == Button::L1) {      // previous page
                 mPage = mPage == Page::VERDICT ? Page::DETAILS
                       : mPage == Page::DETAILS ? Page::TREND : Page::VERDICT;
             }
@@ -144,6 +256,7 @@ Reply Presenter::press(Button b, uint32_t nowMs)
         case Mode::RUN:
             if (b == Button::R2) {
                 mMode = Mode::INTRO;           // cancel, do not leave the app
+                requestBacklight(kBacklightRestoreMs);
             } else {
                 const Pvt::Outcome before = mEngine.outcome();
                 const uint32_t falseBefore = mEngine.summary().falseStarts;
@@ -196,8 +309,8 @@ Frame Presenter::frame(uint32_t nowMs) const
         f.layout     = Layout::INTRO;
         put(f.label, sizeof f.label, "NEUROREFLEX");
         f.labelColor = kAccent;
-        const uint32_t n = mHistory.count;
-        if (n == 0) {
+        const uint32_t n = mHistory.activeCount();
+        if (mHistory.count == 0) {
             f.reticle      = true;             // first run: the target says what this is
             f.reticleColor = kAccent;
             put(f.sub, sizeof f.sub, "3-min focus check");
@@ -213,17 +326,38 @@ Frame Presenter::frame(uint32_t nowMs) const
         f.sub3Color = kAccent;                 // the one call to action (drawn as a pill)
         f.r1 = Hint::AMBER;
         f.r2 = Hint::WHITE;
-        if (n > 0) {
-            f.l2 = Hint::WHITE;                // trend
+        if (mHistory.count > 0) {
+            f.l1 = Hint::WHITE;                // saved tests
         }
+        f.l2 = Hint::WHITE;                    // settings
         return f;
     }
     if (mMode == Mode::HISTORY) {
-        trendFrame(f);
+        if (mPage == Page::DETAILS) {
+            entryFrame(f);
+            f.l1 = Hint::WHITE;
+            f.l2 = Hint::WHITE;
+            f.r2 = Hint::WHITE;
+        } else {
+            trendFrame(f);
+            std::snprintf(f.label, sizeof f.label, "TEST %u OF %u",
+                          static_cast<unsigned>(mSel + 1), static_cast<unsigned>(mHistory.count));
+            f.page  = -1;
+            f.sel   = static_cast<int8_t>(mSel);
+            f.l1    = Hint::WHITE;
+            f.l2    = Hint::WHITE;
+            f.r1    = Hint::AMBER;
+            f.r2    = Hint::WHITE;
+            put(f.sub2, sizeof f.sub2, "L1/L2 select");
+        }
+        return f;
+    }
+    if (mMode == Mode::SETTINGS) {
+        settingsFrame(f, nowMs);
+        f.l1 = Hint::WHITE;
+        f.l2 = Hint::WHITE;
         f.r1 = Hint::AMBER;
         f.r2 = Hint::WHITE;
-        f.l1 = f.l2 = Hint::NONE;
-        f.page = -1;
         return f;
     }
 
@@ -234,7 +368,7 @@ Frame Presenter::frame(uint32_t nowMs) const
             case Page::DETAILS: detailsFrame(f); break;
         }
         f.r1 = Hint::AMBER;                    // again
-        f.r2 = Hint::WHITE;                    // done
+        f.r2 = Hint::WHITE;                    // back to intro
         f.l1 = Hint::WHITE;                    // page back
         f.l2 = Hint::WHITE;                    // page on
         return f;
@@ -341,6 +475,7 @@ void Presenter::verdictFrame(Frame& f) const
     }
     put(f.sub3, sizeof f.sub3, "");
 }
+
 void Presenter::trendFrame(Frame& f) const
 {
     f.layout     = Layout::TREND;
@@ -378,6 +513,7 @@ void Presenter::trendFrame(Frame& f) const
         put(f.sub, sizeof f.sub, "no tests yet");
     }
 }
+
 void Presenter::detailsFrame(Frame& f) const
 {
     const Pvt::Summary s = mEngine.summary();
@@ -408,4 +544,70 @@ void Presenter::detailsFrame(Frame& f) const
         f.barColor[i] = lapse ? kLapse : kOk;
     }
 }
+
+void Presenter::entryFrame(Frame& f) const
+{
+    f.layout     = Layout::DETAILS;
+    f.page       = -1;
+    f.labelColor = kMuted;
+    f.subColor   = C::WHITE;
+    f.sub3Color  = kMuted;
+    std::snprintf(f.label, sizeof f.label, "TEST %u OF %u",
+                  static_cast<unsigned>(mSel + 1), static_cast<unsigned>(mHistory.count));
+
+    if (mSel >= mHistory.count) {
+        put(f.big, sizeof f.big, "--");
+        put(f.sub, sizeof f.sub, "no test");
+        return;
+    }
+    const Rd::Entry& e = mHistory.e[mSel];
+    std::snprintf(f.big, sizeof f.big, "%u", static_cast<unsigned>(e.medianMs));
+    f.bigColor = stateColor(static_cast<Rd::State>(e.state));
+
+    if (e.trials == Rd::kCountUnknown || e.lapses == Rd::kCountUnknown) {
+        put(f.sub, sizeof f.sub, "lapses --");
+    } else {
+        std::snprintf(f.sub, sizeof f.sub, "lapses %u of %u",
+                      static_cast<unsigned>(e.lapses), static_cast<unsigned>(e.trials));
+    }
+    if (e.falseStarts == Rd::kCountUnknown) {
+        put(f.sub2, sizeof f.sub2, "early --");
+    } else {
+        std::snprintf(f.sub2, sizeof f.sub2, "early %u", static_cast<unsigned>(e.falseStarts));
+    }
+    if (e.deltaPct == Rd::kDeltaUnknown) {
+        put(f.sub3, sizeof f.sub3, "vs normal --");
+    } else {
+        std::snprintf(f.sub3, sizeof f.sub3, "vs normal %+d%%", static_cast<int>(e.deltaPct));
+    }
+}
+
+void Presenter::settingsFrame(Frame& f, uint32_t nowMs) const
+{
+    f.layout     = Layout::SETTINGS;
+    f.page       = -1;
+    f.labelColor = kMuted;
+    f.titleColor = C::WHITE;
+    f.bigColor   = kAccent;
+    f.subColor   = C::WHITE;
+    f.sub3Color  = kMuted;
+
+    put(f.label, sizeof f.label, "SETTINGS");
+    put(f.title, sizeof f.title, "DRAINED AT");
+    const uint8_t pct = clampedPct(mHistory.drainedSlowerPct);
+    std::snprintf(f.big, sizeof f.big, "%u%%", static_cast<unsigned>(pct));
+    put(f.sub, sizeof f.sub, "L1 -   R1 +");
+    put(f.sub2, sizeof f.sub2, "L2 reset normal");
+
+    if (mResetDoneUntilMs != 0 && nowMs < mResetDoneUntilMs) {
+        put(f.sub3, sizeof f.sub3, "baseline reset");
+        f.sub3Color = kOk;
+    } else if (mSettingsArmUntilMs != 0 && nowMs < mSettingsArmUntilMs) {
+        put(f.sub3, sizeof f.sub3, "press L2 again");
+        f.sub3Color = kCaution;
+    } else {
+        put(f.sub3, sizeof f.sub3, "4-15 % of normal");
+    }
+}
+
 } // namespace Nr

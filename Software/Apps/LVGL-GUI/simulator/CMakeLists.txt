@@ -69,7 +69,7 @@ target_compile_definitions(NeuroReflexSimulator PRIVATE
     ${UNA_SDK_DEFINES_GUI_LVGL}
     APP_ID="CF435D255DF26B52"
     DEV_ID="NeuroReflex"
-    BUILD_VERSION="1.0.0-sim"
+    BUILD_VERSION="1.1.0-sim"
     WATCH_RGBA_PATH="${CMAKE_CURRENT_SOURCE_DIR}/../../../../Tests/Sim/watch/watch_640.rgba"
 )
 

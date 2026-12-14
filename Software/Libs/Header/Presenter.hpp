@@ -30,7 +30,7 @@ enum class Cue : uint8_t { NONE = 0, STIMULUS, LAPSE, FALSE_START, DONE };
 
 /// Which composition the GUI should draw. Named, so the GUI never infers it from text.
 /// RESULT is the verdict page; TREND and DETAILS are the pages behind it.
-enum class Layout : uint8_t { INTRO, WAIT, GO, FEEDBACK, RESULT, TREND, DETAILS };
+enum class Layout : uint8_t { INTRO, WAIT, GO, FEEDBACK, RESULT, TREND, DETAILS, SETTINGS };
 
 /// Trend strip: bar height for a test that matched your normal exactly, and the cap.
 constexpr uint8_t kTrendNormalH = 36;
@@ -71,6 +71,7 @@ struct Frame
     char     label[24]  = {};   ///< small-caps heading at the top
     uint32_t labelColor = 0;
     int8_t   page       = -1;   ///< result page 0..2 for the page dots, -1 = none
+    int8_t   sel        = -1;   ///< selected trend bar for the history marker, -1 = none
     char     title[20]  = {};
     char     big[12]    = {};
     char     sub[28]    = {};
@@ -117,21 +118,36 @@ public:
     Frame frame(uint32_t nowMs) const;
 
     /// The saved history, from the service (at start and after each save).
-    void setHistory(const Rd::History& h) { mHistory = h; }
+    void setHistory(const Rd::History& h)
+    {
+        mHistory = h;
+        if (mSel >= mHistory.count) {
+            mSel = mHistory.count > 0 ? mHistory.count - 1 : 0;
+        }
+    }
     const Rd::History& history() const { return mHistory; }
 
     /// A finished test waiting to be saved; true once per test.
     bool takeResult(Rd::Entry& out);
 
+    /// A backlight request from the screen logic: 15000 during a test, 5000
+    /// when it ends. True once per request.
+    bool takeBacklight(uint32_t& timeoutMs);
+
+    /// A settings change the service must persist.
+    bool takeSettings(uint8_t& drainedSlowerPct);
+    bool takeReset();
+
     /// The call made on the last finished test.
     const Rd::Reading& reading() const { return mReading; }
 
 private:
-    enum class Mode : uint8_t { INTRO, RUN, RESULT, HISTORY };
+    enum class Mode : uint8_t { INTRO, RUN, RESULT, HISTORY, SETTINGS };
     enum class Page : uint8_t { VERDICT, TREND, DETAILS };
 
     void begin(uint32_t nowMs);
     Cue  syncPhase(bool pressed, uint32_t nowMs);
+    void requestBacklight(uint32_t timeoutMs);
 
     Mode        mMode = Mode::INTRO;
     Pvt::Engine mEngine;
@@ -139,14 +155,24 @@ private:
     uint32_t    mRuns = 0;
     uint32_t    mEarlyUntilMs = 0;   ///< show TOO SOON until this time
     Page        mPage = Page::VERDICT;
+    uint32_t    mSel  = 0;           ///< selected saved test (0 = oldest kept)
     Rd::History mHistory;
     Rd::Reading mReading;
     Rd::Entry   mPending;
     bool        mPendingSave = false;
 
+    uint32_t mBacklightPendingMs = 0;   ///< 0 = no request queued
+    uint32_t mSettingsArmUntilMs = 0;   ///< second L2 must arrive before this
+    uint32_t mResetDoneUntilMs   = 0;
+    bool     mSettingsPending    = false;
+    bool     mResetPending       = false;
+    uint8_t  mPendingPct         = Rd::kDefaultDrainedPct;
+
     void verdictFrame(Frame& f) const;
     void trendFrame(Frame& f) const;
     void detailsFrame(Frame& f) const;
+    void entryFrame(Frame& f) const;
+    void settingsFrame(Frame& f, uint32_t nowMs) const;
 };
 
 } // namespace Nr

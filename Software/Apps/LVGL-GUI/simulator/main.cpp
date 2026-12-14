@@ -16,6 +16,10 @@
 
 #include <thread>
 
+#ifdef _WIN32
+#include <windows.h>
+#endif
+
 #include "SDK/Kernel/KernelProviderGUI.hpp"
 #include "SDK/Kernel/KernelProviderService.hpp"
 #include "SDK/Port/LVGL/LvglPort.hpp"
@@ -39,6 +43,12 @@ extern "C" void una_lvgl_app_init(void);
 
 int main(int, char**)
 {
+#ifdef _WIN32
+    // The simulator's screenshots and click coordinates are physical pixels;
+    // without this a scaled Windows desktop captures the title bar and shifts
+    // every sample point.
+    SetProcessDPIAware();
+#endif
     // Each process gets its own kernel view, as on the watch. The kernels are
     // declared before the message core on purpose: the core's destructor logs
     // the messages it drains, through the logger the service kernel owns, so
@@ -66,7 +76,8 @@ int main(int, char**)
     Service service(SDK::KernelProviderService::GetInstance().getKernel());
 
     // The kernel side: answers both processes' requests and runs the sensors.
-    SDK::Simulator::Mock::Backlight   backlight;
+    SDK::Simulator::Mock::Backlight   backlightMock;
+    Nr::Sim::RecordingBacklight       backlight(backlightMock);
     SDK::Simulator::Mock::Buzzer      buzzer;
     SDK::Simulator::Mock::Vibro       vibro;
     SDK::App::KernelMessageDispatcher dispatcher(appComm, appComm.getMsgManager(), vibro, backlight, buzzer);

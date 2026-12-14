@@ -25,6 +25,14 @@ public:
     /// Ask the Service to play a cue (kind = CustomMessage::HapticKind).
     void haptic(uint32_t kind);
 
+    /// Set screen brightness 100 % and the auto-off timeout. A session uses a
+    /// long timed pulse; leaving it restores the normal 5 s timeout.
+    void backlight(uint32_t timeoutMs);
+
+    /// Persist the DRAINED threshold and start a fresh baseline.
+    void saveSettings(uint8_t drainedSlowerPct);
+    void resetBaseline();
+
     /// Ask the Service for the saved history (answered via onHistory).
     void requestHistory();
     /// Hand a finished test to the Service to append and save.

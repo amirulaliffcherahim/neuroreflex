@@ -2,6 +2,7 @@
 
 #include "Service.hpp"
 #include "Commands.hpp"
+#include "HistoryFile.hpp"
 #include "SDK/Messages/CommandMessages.hpp"
 #include "SDK/Messages/MessageGuard.hpp"
 
@@ -53,12 +54,31 @@ void Service::run()
                     loadHistory();
                     Rd::Entry e = static_cast<CustomMessage::AddResult*>(msg)->entry;
                     // Trust boundary: the file outlives this build, keep values sane.
-                    if (e.medianMs >= 100 && e.medianMs <= 2000 && e.lapsePct <= 100) {
+                    if (Rd::validEntry(e)) {
                         mHistory.push(e);
                         saveHistory();
                     } else {
                         LOG_WARNING("result out of range, not saved (median %u)\n", e.medianMs);
                     }
+                    sendHistory();
+                } break;
+
+                case CustomMessage::SET_SETTINGS: {
+                    loadHistory();
+                    const uint8_t pct = static_cast<CustomMessage::SetSettings*>(msg)->drainedSlowerPct;
+                    if (pct >= Rd::kDrainedMinPct && pct <= Rd::kDrainedMaxPct) {
+                        mHistory.drainedSlowerPct = pct;
+                        saveHistory();
+                    } else {
+                        LOG_WARNING("threshold %u out of range, not saved\n", pct);
+                    }
+                    sendHistory();
+                } break;
+
+                case CustomMessage::RESET_BASELINE: {
+                    loadHistory();
+                    mHistory.baselineStartIdx = mHistory.count;
+                    saveHistory();
                     sendHistory();
                 } break;
 
@@ -89,7 +109,7 @@ void Service::onStopGUI()
 namespace
 {
 constexpr const char* kHistoryFile = "history.bin";
-constexpr uint32_t    kHistoryMagic = 0x3152524Eu;   // "NRR1"
+constexpr const char* kHistoryTemp = "history.tmp";
 } // namespace
 
 void Service::loadHistory()
@@ -98,46 +118,70 @@ void Service::loadHistory()
         return;
     }
     mHistoryLoaded = true;
-    mHistory = Rd::History{};
+    Rd::defaultHistory(mHistory);
 
     auto file = mKernel.fs.file(kHistoryFile);
     if (!file || !file->open(false)) {
         LOG_INFO("no history yet\n");
         return;
     }
-    struct { uint32_t magic; Rd::History h; } buf {};
-    size_t got = 0;
-    const bool ok = file->read(reinterpret_cast<char*>(&buf), sizeof buf, got);
+    uint8_t buf[Rd::kFileBytes] = {};
+    size_t  got = 0;
+    const bool ok = file->read(reinterpret_cast<char*>(buf), sizeof buf, got);
     file->close();
-    if (!ok || got != sizeof buf || buf.magic != kHistoryMagic || buf.h.count > Rd::kMaxHistory) {
+    if (!ok) {
+        LOG_WARNING("history read failed, starting fresh\n");
+        return;
+    }
+    if (!Rd::decodeFile(buf, static_cast<uint32_t>(got), mHistory)) {
+        Rd::defaultHistory(mHistory);
         LOG_WARNING("history file unreadable, starting fresh\n");
         return;
     }
-    for (uint32_t i = 0; i < buf.h.count; ++i) {
-        const Rd::Entry& e = buf.h.e[i];
-        if (e.medianMs < 100 || e.medianMs > 2000 || e.lapsePct > 100) {
-            LOG_WARNING("history entry %u out of range, starting fresh\n", i);
-            return;
-        }
-    }
-    mHistory = buf.h;
-    LOG_INFO("history loaded: %u tests\n", mHistory.count);
+    LOG_INFO("history loaded: %u tests, threshold %u %%\n", mHistory.count,
+             mHistory.drainedSlowerPct);
 }
 
 void Service::saveHistory()
 {
-    auto file = mKernel.fs.file(kHistoryFile);
-    if (!file || !file->open(true, true)) {
-        LOG_ERROR("cannot open %s for writing\n", kHistoryFile);
+    uint8_t buf[Rd::kFileBytes] = {};
+    if (!Rd::encodeFile(mHistory, buf)) {
+        LOG_ERROR("history invalid, not written\n");
         return;
     }
-    struct { uint32_t magic; Rd::History h; } buf { kHistoryMagic, mHistory };
-    size_t put = 0;
-    if (!file->write(reinterpret_cast<const char*>(&buf), sizeof buf, put) || put != sizeof buf) {
-        LOG_ERROR("history write failed\n");
+
+    // Whole body + checksum goes to a temp file first; the rename is the
+    // commit, so a power cut never leaves a half-written history.
+    bool saved = false;
+    mKernel.fs.remove(kHistoryTemp);
+    auto file = mKernel.fs.file(kHistoryTemp);
+    if (file && file->open(true, true)) {
+        size_t put = 0;
+        const bool ok = file->write(reinterpret_cast<const char*>(buf), sizeof buf, put) &&
+                        put == sizeof buf && file->flush();
+        file->close();
+        if (ok && mKernel.fs.rename(kHistoryTemp, kHistoryFile)) {
+            saved = true;
+        }
     }
-    file->flush();
-    file->close();
+
+    if (!saved) {
+        // Some VFS builds cannot rename. The buffer is already complete and
+        // validated, so a direct rewrite is the safe fallback.
+        mKernel.fs.remove(kHistoryTemp);
+        auto direct = mKernel.fs.file(kHistoryFile);
+        if (!direct || !direct->open(true, true)) {
+            LOG_ERROR("cannot open %s for writing\n", kHistoryFile);
+            return;
+        }
+        size_t put = 0;
+        if (!direct->write(reinterpret_cast<const char*>(buf), sizeof buf, put) ||
+            put != sizeof buf) {
+            LOG_ERROR("history write failed\n");
+        }
+        direct->flush();
+        direct->close();
+    }
 }
 
 void Service::sendHistory()

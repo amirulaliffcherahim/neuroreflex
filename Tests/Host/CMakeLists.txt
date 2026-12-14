@@ -24,10 +24,12 @@ add_executable(neuroreflex-host-tests
     Presenter_test.cpp
     Presenter_contrast_test.cpp
     Presenter_design_test.cpp
+    Readiness_test.cpp
+    History_test.cpp
     "${LIBS}/Sources/PvtEngine.cpp"
     "${LIBS}/Sources/Presenter.cpp"
     "${LIBS}/Sources/Readiness.cpp"
-    Readiness_test.cpp
+    "${LIBS}/Sources/HistoryFile.cpp"
 )
 target_include_directories(neuroreflex-host-tests PRIVATE "${LIBS}/Header" "$ENV{UNA_SDK}/Libs/Header")
 target_link_libraries(neuroreflex-host-tests PRIVATE GTest::gtest_main)

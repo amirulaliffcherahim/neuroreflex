@@ -27,6 +27,23 @@
 namespace Nr::Sim
 {
 
+bool RecordingBacklight::on(uint32_t timeout)
+{
+    LOG_INFO("NR-BACKLIGHT on %u\n", timeout);
+    return mInner.on(timeout);
+}
+
+bool RecordingBacklight::off()
+{
+    LOG_INFO("NR-BACKLIGHT off\n");
+    return mInner.off();
+}
+
+bool RecordingBacklight::isOn()
+{
+    return mInner.isOn();
+}
+
 namespace
 {
 

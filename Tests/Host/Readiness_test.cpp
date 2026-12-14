@@ -212,7 +212,7 @@ TEST(NrVerdict, TrendBarsSitOnTheGuideAtYourNormalAndRiseWhenSlower)
     slow.state    = static_cast<uint8_t>(State::DRAINED);
     h.push(slow);
     p.setHistory(h);
-    p.press(Button::L2, 0);                                  // intro -> trend
+    p.press(Button::L1, 0);                                  // intro -> history trend
     const Frame f = p.frame(0);
     ASSERT_EQ(f.layout, Layout::TREND);
     EXPECT_EQ(f.barH[0], kTrendNormalH);
@@ -225,10 +225,11 @@ TEST(NrVerdict, IntroShowsLearningProgressThenYourNormal)
     Presenter a;
     EXPECT_TRUE(a.frame(0).reticle);                         // first run: explain, no number
     EXPECT_TRUE(eq(a.frame(0).sub, "3-min focus check"));
-    EXPECT_EQ(a.frame(0).l2, Hint::NONE);                    // no trend to show yet
+    EXPECT_EQ(a.frame(0).l1, Hint::NONE);                    // no saved tests yet
+    EXPECT_EQ(a.frame(0).l2, Hint::WHITE);                   // settings is always there
     Presenter b;
     b.setHistory(withMedians({310, 300, 320}));
     EXPECT_TRUE(eq(b.frame(0).big, "310"));
     EXPECT_TRUE(eq(b.frame(0).sub, "ms  your normal"));
-    EXPECT_EQ(b.frame(0).l2, Hint::WHITE);
+    EXPECT_EQ(b.frame(0).l1, Hint::WHITE);
 }

@@ -10,6 +10,7 @@
 
 #include "Commands.hpp"
 #include "SDK/Kernel/KernelProviderGUI.hpp"
+#include "SDK/Messages/CommandMessages.hpp"
 #include "SDK/Messages/MessageGuard.hpp"
 #include "SDK/Port/LVGL/LvglPort.hpp"
 
@@ -34,6 +35,7 @@ Model::Model()
 void Model::exitApp()
 {
     LOG_INFO("Manually exiting the application\n");
+    backlight(5000);                       // never leave the display forced on
     SDK::LVGL::Port::GetInstance().setAppLifeCycleCallback(nullptr);
     SDK::LVGL::Port::GetInstance().setCustomMessageHandler(nullptr);
 
@@ -45,6 +47,26 @@ void Model::exitApp()
 void Model::haptic(uint32_t kind)
 {
     SDK::send_msg<CustomMessage::Haptic>(mKernel, static_cast<CustomMessage::HapticKind>(kind));
+}
+
+void Model::backlight(uint32_t timeoutMs)
+{
+    if (auto* b = mKernel.comm.allocateMessage<SDK::Message::RequestBacklightSet>()) {
+        b->brightness       = 100;
+        b->autoOffTimeoutMs = timeoutMs;
+        mKernel.comm.sendMessage(b);
+        mKernel.comm.releaseMessage(b);
+    }
+}
+
+void Model::saveSettings(uint8_t drainedSlowerPct)
+{
+    SDK::send_msg<CustomMessage::SetSettings>(mKernel, drainedSlowerPct);
+}
+
+void Model::resetBaseline()
+{
+    SDK::send_msg<CustomMessage::ResetBaseline>(mKernel);
 }
 
 void Model::requestHistory()
@@ -62,7 +84,7 @@ bool Model::customMessageHandler(SDK::MessageBase* msg)
     if (msg->getType() == CustomMessage::HISTORY) {
         const Rd::History& h = static_cast<CustomMessage::History*>(msg)->history;
         // Trust boundary: the service read this from flash.
-        if (h.count <= Rd::kMaxHistory && modelListener) {
+        if (Rd::validHistory(h) && modelListener) {
             modelListener->onHistory(h);
         }
     }
@@ -82,9 +104,11 @@ void Model::onResume()
 void Model::onSuspend()
 {
     LOG_INFO("called\n");
+    backlight(5000);
 }
 
 void Model::onStop()
 {
     LOG_INFO("called\n");
+    backlight(5000);
 }

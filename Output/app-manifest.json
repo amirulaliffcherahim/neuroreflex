@@ -5,14 +5,14 @@
              ],
     "name":  "NeuroReflex",
     "icon":  "icon.png",
-    "binary":  "NeuroReflex_1.0.0.uapp",
-    "appVersion":  "1.0.0",
+    "binary":  "NeuroReflex_1.1.0.uapp",
+    "appVersion":  "1.1.0",
     "minKernelVersion":  "1.4.0",
     "requiredHardware":  [
 
                          ],
     "id":  "CF435D255DF26B52",
-    "description":  "A 3-minute PVT-B focus check that tells you how to train today: PRIMED, NORMAL or DRAINED, judged against your own normal. Keeps a 14-test trend.",
+    "description":  "A 3-minute PVT-B focus check that tells you how to train today: PRIMED, NORMAL or DRAINED, judged against your own normal. Adjustable 4-15% threshold, 14-test trend, saved run details, and a screen kept lit for the whole test.",
     "supportsLaps":  false,
     "supportsDistance":  false,
     "supportsTrack":  false,
