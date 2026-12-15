@@ -3,6 +3,8 @@
 A 3-minute focus check for the [UNA Watch](https://unawatch.com) that tells you how to train today.
 Entry for the UNA App Development Competition, October 2026.
 
+Release notes: [CHANGELOG.md](CHANGELOG.md).
+
 ![NeuroReflex](previews/neuroreflex.gif)
 
 It runs the **PVT-B**, the 3-minute Psychomotor Vigilance Task used in sleep and fatigue
