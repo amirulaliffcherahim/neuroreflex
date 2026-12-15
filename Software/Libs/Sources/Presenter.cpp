@@ -212,6 +212,7 @@ Reply Presenter::press(Button b, uint32_t nowMs)
 
         case Mode::SETTINGS:
             if (b == Button::L1 || b == Button::R1) {
+                mSettingsArmUntilMs = 0;     // any adjustment key cancels a pending reset
                 uint8_t pct = clampedPct(mHistory.drainedSlowerPct);
                 if (b == Button::L1 && pct > Rd::kDrainedMinPct) {
                     --pct;
@@ -223,7 +224,6 @@ Reply Presenter::press(Button b, uint32_t nowMs)
                 mHistory.drainedSlowerPct = pct;   // optimistic until the service replies
                 mPendingPct               = pct;
                 mSettingsPending          = true;
-                mSettingsArmUntilMs       = 0;     // changing the value cancels a reset
             } else if (b == Button::L2) {
                 if (mSettingsArmUntilMs != 0 && nowMs < mSettingsArmUntilMs) {
                     mHistory.baselineStartIdx = mHistory.count;

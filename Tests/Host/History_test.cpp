@@ -370,6 +370,28 @@ TEST(Settings, ThresholdAdjustsInOnePercentStepsAndStopsAtTheBounds)
     EXPECT_EQ(pct, 4u);
 }
 
+TEST(Settings, AnyThresholdKeyCancelsArmedResetEvenAtBound)
+{
+    History h = withN(5, 300, static_cast<uint8_t>(State::NORMAL));
+    Presenter p;
+    p.setHistory(h);
+    p.press(Button::L2, 0);                        // settings
+    p.press(Button::L2, 0);                        // arm
+    uint8_t pct = 0;
+    p.press(Button::L1, 0);                        // adjust: must cancel the arm
+    while (p.takeSettings(pct)) {}
+    p.press(Button::L2, 0);                        // this only re-arms
+    EXPECT_FALSE(p.takeReset());
+
+    for (int i = 0; i < 20; ++i) p.press(Button::L1, 0);   // at the 4 % bound
+    while (p.takeSettings(pct)) {}
+    p.press(Button::L2, 0);                        // arm
+    p.press(Button::L1, 0);                        // no change, still cancels
+    p.press(Button::L2, 0);                        // re-arm only
+    EXPECT_FALSE(p.takeReset());
+    EXPECT_TRUE(eq(p.frame(0).sub3, "press L2 again"));
+}
+
 TEST(Settings, ResetNeedsTwoPressesAndStartsANewSlice)
 {
     History h = withN(5, 300, static_cast<uint8_t>(State::NORMAL));

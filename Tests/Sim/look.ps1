@@ -72,7 +72,14 @@ function Grab {
     $g.ReleaseHdc($hdc); $g.Dispose(); $b
 }
 function Shot($n) { $b = Grab; $b.Save("$OutDir\$n.png"); $b.Dispose() }
-function Green { $b = Grab; $c = $b.GetPixel([int]($b.Width * 0.24), [int]($b.Height * 0.52)); $b.Dispose(); $c.G -gt 150 -and $c.R -lt 90 }
+function Green {
+    $b = Grab; $green = 0
+    for ($yi = 3; $yi -le 7; $yi++) { for ($xi = 3; $xi -le 7; $xi++) {
+        $c = $b.GetPixel([int]($b.Width * $xi / 10), [int]($b.Height * $yi / 10))
+        if ($c.G -gt 140 -and $c.R -lt 80 -and $c.B -lt 80) { $green++ }
+    } }
+    $b.Dispose(); $green -ge 8
+}
 function Tap([char]$k, [int]$hold = 40) {
     $vk = [uint32][char]::ToUpper($k); $sc = [WL]::MapVirtualKey($vk, 0)
     [void][WL]::PostMessage($script:h, 0x100, [IntPtr][int]$vk, [IntPtr](1 -bor ($sc -shl 16))); Start-Sleep -m $hold

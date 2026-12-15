@@ -81,10 +81,15 @@ function Grab {
 function Shot([string]$name) { $b = Grab; $b.Save("$OutDir\$name.png", [Drawing.Imaging.ImageFormat]::Png); $b.Dispose() }
 # Dominant colour class of the screen centre: GREEN, BLACK or OTHER.
 function Bg {
-    # Sample the far left edge: no text, ring or bezel arc is ever drawn there.
-    # Inside the round display, left of centre: no text or ring is drawn there.
-    $b = Grab; $c = $b.GetPixel([int]($b.Width * 0.24), [int]($b.Height * 0.52)); $b.Dispose()
-    if ($c.G -gt 150 -and $c.R -lt 60 -and $c.B -lt 60) { "GREEN" } elseif ($c.R + $c.G + $c.B -lt 110) { "BLACK" }   # glass sheen lifts black a little else { "OTHER" }
+    $b = Grab; $green = 0; $dark = 0; $n = 0
+    for ($yi = 3; $yi -le 7; $yi++) { for ($xi = 3; $xi -le 7; $xi++) {
+        $c = $b.GetPixel([int]($b.Width * $xi / 10), [int]($b.Height * $yi / 10))
+        if ($c.G -gt 140 -and $c.R -lt 80 -and $c.B -lt 80) { $green++ }
+        if ($c.R + $c.G + $c.B -lt 160) { $dark++ }
+        $n++
+    } }
+    $b.Dispose()
+    if ($green -ge 8) { "GREEN" } elseif ($dark -ge 10) { "BLACK" } else { "OTHER" }
 }
 # SDL reads WM_KEYDOWN/WM_KEYUP; hold time is the press length.
 function Tap([char]$k, [int]$holdMs = 60) {
